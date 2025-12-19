@@ -7,7 +7,10 @@ import { loadUser } from '../store/slices/authSlice';
 
 function AuthLoader({ children }: { children: React.ReactNode }) {
   useEffect(() => {
-    store.dispatch(loadUser());
+    // Load user from localStorage on mount
+    if (typeof window !== 'undefined') {
+      store.dispatch(loadUser());
+    }
   }, []);
 
   return <>{children}</>;

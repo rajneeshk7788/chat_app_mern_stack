@@ -24,11 +24,14 @@ export const registerUser = async (req: Request, res: Response) => {
     });
 
     if (user) {
+      const token = generateToken(user._id.toString());
       res.status(201).json({
-        _id: user._id,
-        username: user.username,
-        email: user.email,
-        token: generateToken(user._id.toString()),
+        user: {
+          _id: user._id,
+          username: user.username,
+          email: user.email,
+        },
+        token: token,
       });
     } else {
       res.status(400).json({ message: 'Invalid user data' });
@@ -45,11 +48,14 @@ export const loginUser = async (req: Request, res: Response) => {
     const user = await User.findOne({ email }).select('+password');
 
     if (user && (await bcrypt.compare(password, user.password!))) {
+      const token = generateToken(user._id.toString());
       res.json({
-        _id: user._id,
-        username: user.username,
-        email: user.email,
-        token: generateToken(user._id.toString()),
+        user: {
+          _id: user._id,
+          username: user.username,
+          email: user.email,
+        },
+        token: token,
       });
     } else {
       res.status(401).json({ message: 'Invalid email or password' });
@@ -61,18 +67,32 @@ export const loginUser = async (req: Request, res: Response) => {
 
 export const getAllUsers = async (req: Request, res: Response) => {
   try {
-    // @ts-ignore
-    const keyword = req.query.search
-      ? {
-          $or: [
-            { username: { $regex: req.query.search, $options: 'i' } },
-            { email: { $regex: req.query.search, $options: 'i' } },
-          ],
-        }
-      : {};
+    if (!req.user) {
+      return res.status(401).json({ message: 'Unauthorized' });
+    }
 
-    // @ts-ignore
-    const users = await User.find(keyword).find({ _id: { $ne: req.user._id } });
+    const searchTerm = typeof req.query.search === 'string' ? req.query.search : undefined;
+    let keyword: any = { _id: { $ne: req.user._id } };
+
+    if (searchTerm) {
+      // Check if search term is a valid MongoDB ObjectId
+      const isValidObjectId = /^[0-9a-fA-F]{24}$/.test(searchTerm);
+      
+      keyword = {
+        $and: [
+          { _id: { $ne: req.user._id } },
+          {
+            $or: [
+              { username: { $regex: searchTerm, $options: 'i' } },
+              { email: { $regex: searchTerm, $options: 'i' } },
+              ...(isValidObjectId ? [{ _id: searchTerm }] : []),
+            ],
+          },
+        ],
+      };
+    }
+
+    const users = await User.find(keyword);
     res.send(users);
   } catch (error) {
     res.status(500).json({ message: (error as Error).message });

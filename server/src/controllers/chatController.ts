@@ -108,13 +108,13 @@ export const createGroupChat = async (req: Request, res: Response) => {
 // @desc    Send Message
 // @route   POST /api/message
 export const sendMessage = async (req: Request, res: Response) => {
-  const { content, chatId, type } = req.body;
+  const { content, chatId, type, metadata } = req.body;
 
   if (!content || !chatId) {
     return res.status(400).json({ message: 'Invalid data passed into request' });
   }
 
-  const newMessage = {
+  const newMessage: any = {
     sender: req.user!._id,
     content: content,
     conversation: chatId,
@@ -122,7 +122,65 @@ export const sendMessage = async (req: Request, res: Response) => {
     readBy: [req.user!._id], // Read by sender initially
   };
 
+  if (metadata) {
+    newMessage.metadata = metadata;
+  }
+
   try {
+    let message = await Message.create(newMessage);
+
+    message = await message.populate('sender', 'username avatar');
+    message = await message.populate('conversation');
+    message = await Message.populate(message, {
+      path: 'conversation.participants',
+      select: 'username avatar email',
+    });
+
+    await Conversation.findByIdAndUpdate(chatId, {
+      lastMessage: message,
+    });
+
+    res.json(message);
+  } catch (error) {
+    res.status(400).json({ message: (error as Error).message });
+  }
+};
+
+// @desc    Upload File and Send Message
+// @route   POST /api/message/upload
+export const uploadFile = async (req: Request, res: Response) => {
+  try {
+    const { chatId, type, content: caption } = req.body;
+    const file = req.file as Express.Multer.File;
+
+    if (!file || !chatId || !type) {
+      return res.status(400).json({ message: 'File, chatId, and type are required' });
+    }
+
+    // Convert file to base64
+    const fileBuffer = file.buffer;
+    const base64File = fileBuffer.toString('base64');
+    const dataUrl = `data:${file.mimetype};base64,${base64File}`;
+
+    const metadata: any = {
+      fileName: file.originalname,
+      fileSize: file.size,
+      mimeType: file.mimetype,
+    };
+
+    if (caption) {
+      metadata.caption = caption;
+    }
+
+    const newMessage: any = {
+      sender: req.user!._id,
+      content: dataUrl, // Store base64 data URL
+      conversation: chatId,
+      type: type,
+      readBy: [req.user!._id],
+      metadata: metadata,
+    };
+
     let message = await Message.create(newMessage);
 
     message = await message.populate('sender', 'username avatar');
@@ -151,6 +209,42 @@ export const fetchMessages = async (req: Request, res: Response) => {
       .populate('conversation');
 
     res.json(messages);
+  } catch (error) {
+    res.status(400).json({ message: (error as Error).message });
+  }
+};
+
+// @desc    Delete Message
+// @route   DELETE /api/message/:messageId
+export const deleteMessage = async (req: Request, res: Response) => {
+  try {
+    const message = await Message.findById(req.params.messageId);
+
+    if (!message) {
+      return res.status(404).json({ message: 'Message not found' });
+    }
+
+    // Check if the user is the sender of the message
+    if (message.sender.toString() !== req.user!._id.toString()) {
+      return res.status(403).json({ message: 'You can only delete your own messages' });
+    }
+
+    // Delete the message
+    await Message.findByIdAndDelete(req.params.messageId);
+
+    // Update conversation's lastMessage if this was the last message
+    const conversation = await Conversation.findById(message.conversation);
+    if (conversation && conversation.lastMessage?.toString() === message._id.toString()) {
+      // Find the most recent message in the conversation
+      const lastMessage = await Message.findOne({ conversation: message.conversation })
+        .sort({ createdAt: -1 });
+      
+      await Conversation.findByIdAndUpdate(message.conversation, {
+        lastMessage: lastMessage || null,
+      });
+    }
+
+    res.json({ message: 'Message deleted successfully', messageId: req.params.messageId });
   } catch (error) {
     res.status(400).json({ message: (error as Error).message });
   }
